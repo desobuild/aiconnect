@@ -133,6 +133,7 @@ test('a 401 renews the credential once, and a second 401 signs the visitor out',
   const dead = played([unauthorized()]);
   await assert.rejects(webSession(config(dead.fetch, { onRefused: () => (refused += 1) })).chat({ messages: [] }), {
     status: 401,
+    message: 'OpenRouter: This plan token is not valid.',
   });
   assert.equal(refused, 1);
   assert.equal(dead.calls.length, 1);

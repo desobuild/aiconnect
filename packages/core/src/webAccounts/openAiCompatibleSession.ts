@@ -81,9 +81,11 @@ async function send(
 async function answered(config: WebSessionConfig, request: ChatRequest): Promise<Response> {
   let response = await send(config, await config.credential(), request);
   if (response.status === 401) {
-    await response.body?.cancel().catch(() => undefined);
     const renewed = await config.renew();
-    response = renewed ? await send(config, renewed, request) : response;
+    if (renewed) {
+      await response.body?.cancel().catch(() => undefined);
+      response = await send(config, renewed, request);
+    }
   }
   if (response.status === 401) {
     config.onRefused();
