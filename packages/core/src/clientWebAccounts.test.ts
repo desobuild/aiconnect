@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
 import { AiConnect } from './client.ts';
 import type { ConnectionState } from './connectionState.ts';
+import { markWindow, SIGN_IN_WAIT_MS } from './webAccounts/signInWindow.ts';
 import { WEB_ACCOUNT_KEY } from './webAccounts/webAccountStore.ts';
 
 const GLOBALS = ['window', 'location', 'localStorage'];
@@ -59,4 +60,14 @@ test('with neither the wallet nor a web account, a site key offers TensorPass be
   const client = new AiConnect({ siteKey: 'tpk_site' });
   assert.deepEqual(await settled(client), { status: 'noWallet' });
   assert.deepEqual(client.webAccounts, ['tensorpass', 'openrouter']);
+});
+
+test('an expired window mark does not trap AiConnect on an unrelated ?code= URL', async () => {
+  const stored = new Map<string, string>();
+  pageWithoutWallet(stored);
+  location.href = 'https://shop.example/?code=PROMO20';
+  markWindow({ state: 'stale-state', account: 'openrouter' }, Date.now() - SIGN_IN_WAIT_MS - 1);
+  const client = new AiConnect({ siteKey: 'tpk_site' });
+  assert.deepEqual(await settled(client), { status: 'noWallet' });
+  assert.equal(stored.has('aiconnect:sign-in-window'), false);
 });

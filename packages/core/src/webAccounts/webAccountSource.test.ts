@@ -3,6 +3,7 @@ import { afterEach, test } from 'node:test';
 import type { ConnectionState } from '../connectionState.ts';
 import type { HttpFetch } from './openAiCompatibleSession.ts';
 import { finishSignIn } from './finishSignIn.ts';
+import { SIGN_IN_WAIT_MS, isSignInReturn, markWindow, windowMark } from './signInWindow.ts';
 import { WebAccountSource } from './webAccountSource.ts';
 import { WebAccountStore } from './webAccountStore.ts';
 import type { KeyValueStorage } from './webAccountStore.ts';
@@ -269,4 +270,51 @@ test('a callback page with no sign in waiting leaves the page alone, and a forei
   assert.equal(finishSignIn(), 'none');
   const web = source(undefined, undefined, 'https://evil.example/callback').web;
   assert.throws(() => web.signIn('openrouter'), /origin/);
+});
+
+test('a state-less callback does not intercept a TensorPass sign in, and returns clear the window mark', async () => {
+  const browser = installBrowser({ href: `${ORIGIN}/` });
+  const opener = source();
+  await opener.web.signIn('tensorpass');
+  const state = new URL(browser.popups[0].location.href).searchParams.get('state')!;
+  assert.equal(windowMark()?.account, 'tensorpass');
+
+  location.href = `${ORIGIN}/?error=access_denied`;
+  assert.equal(isSignInReturn(location.href), false);
+  assert.equal(source(new WebAccountStore(mapStorage())).web.takeCallback(), null);
+  assert.equal(finishSignIn(), 'none');
+  assert.equal(opener.web.state().status, 'signingIn');
+
+  location.href = `${ORIGIN}/?code=code-6&state=${state}`;
+  assert.equal(isSignInReturn(location.href), true);
+  assert.equal(finishSignIn(), 'window');
+  assert.equal(localStorage.getItem('aiconnect:sign-in-window'), null);
+  await until(opener.changes, 'connected');
+
+  location.href = `${ORIGIN}/?code=PROMO20`;
+  assert.equal(source(new WebAccountStore(mapStorage())).web.takeCallback(), null);
+  assert.equal(finishSignIn(), 'none');
+});
+
+test('leaving the opener page or letting the window mark expire clears it so stray codes do not stick', async () => {
+  installBrowser({ href: `${ORIGIN}/` });
+  const opener = source();
+  await opener.web.signIn('openrouter');
+  assert.ok(localStorage.getItem('aiconnect:sign-in-window'));
+
+  window.dispatchEvent(new Event('pagehide'));
+  assert.equal(localStorage.getItem('aiconnect:sign-in-window'), null);
+  assert.equal(opener.web.state().status, 'noWallet');
+
+  location.href = `${ORIGIN}/?code=PROMO20`;
+  assert.equal(source(new WebAccountStore(mapStorage())).web.takeCallback(), null);
+
+  // An expired or legacy plain-string mark is discarded on read.
+  markWindow({ state: 'old-state', account: 'openrouter' }, 1_000);
+  assert.equal(windowMark(1_000 + SIGN_IN_WAIT_MS), null);
+  assert.equal(localStorage.getItem('aiconnect:sign-in-window'), null);
+
+  localStorage.setItem('aiconnect:sign-in-window', 'legacy-plain-state');
+  assert.equal(windowMark(), null);
+  assert.equal(localStorage.getItem('aiconnect:sign-in-window'), null);
 });

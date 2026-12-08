@@ -4,7 +4,7 @@
 // from, whose client finishes it. A popup the browser does not let close shows one line saying so. It
 // imports nothing else of the SDK, so the page stays small.
 
-import { answerIn, redirectedSignIn, returnToOpener, windowMark, withAnswer } from './signInWindow.ts';
+import { pendingAnswer, redirectedSignIn, returnToOpener, windowMark, withAnswer } from './signInWindow.ts';
 
 // The line a popup shows when the browser keeps it open, in the languages of the connect window.
 const CLOSE_LINES: Record<string, string> = {
@@ -39,8 +39,7 @@ function showCloseLine(): void {
 // Runs on the return page's load and answers what the page was: a popup's return, a tab's return, or a
 // visit with no sign in waiting, which leaves the page as it is.
 export function finishSignIn(): SignInReturn {
-  const mark = windowMark();
-  const answer = mark ? answerIn(location.href, mark) : null;
+  const answer = pendingAnswer(location.href, windowMark());
   if (answer) {
     returnToOpener(answer);
     if (!window.closed) {
@@ -49,7 +48,7 @@ export function finishSignIn(): SignInReturn {
     return 'window';
   }
   const pending = redirectedSignIn();
-  const returned = pending ? answerIn(location.href, pending.state) : null;
+  const returned = pendingAnswer(location.href, pending);
   if (!pending || !returned) {
     return 'none';
   }
