@@ -64,8 +64,9 @@ const SKIPPED_BLOCKS = new Set(['thinking', 'redacted_thinking']);
 
 const TOOL_CHOICES: Record<string, ToolChoice> = { auto: 'auto', any: 'required', none: 'none' };
 
-// What `message_start` counts: nothing yet, the final counts come with `message_delta`.
-const NOTHING_COUNTED = { input_tokens: 0, output_tokens: 0 };
+// Zero counts, sent by `message_start` before the final counts of `message_delta`, and for an answer whose provider
+// counted nothing.
+const NOTHING_COUNTED = { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0 };
 
 function blocksOf(content: string | WireBlock[] | undefined): WireBlock[] {
   if (typeof content === 'string') {
@@ -183,10 +184,12 @@ function read(raw: Record<string, unknown>): WireRequest {
   };
 }
 
-// The protocol counts cached input apart from the rest.
+// The protocol counts cached input apart from the rest. A message and its `message_delta` always carry the
+// counts: the Anthropic SDK adds the delta's to the message it builds, and the Vercel AI SDK refuses either
+// without them, so an answer whose provider counted nothing counts zero.
 function wireUsage(usage: Usage | undefined) {
   if (!usage) {
-    return undefined;
+    return NOTHING_COUNTED;
   }
   return {
     input_tokens: usage.inputTokens - usage.cachedInputTokens,

@@ -46,7 +46,7 @@ interface ResponsesBody {
   input?: string | InputItem[];
   instructions?: string;
   tools?: WireTool[];
-  tool_choice?: string | { type: string; name?: string };
+  tool_choice?: string | { type: string; name?: string } | null;
   text?: { format?: { type: string; name?: string; schema?: JsonSchema; strict?: boolean } };
   max_output_tokens?: number;
   temperature?: number;
@@ -148,8 +148,11 @@ function readTools(tools?: WireTool[]): ToolDefinition[] | undefined {
 }
 
 function readToolChoice(choice: ResponsesBody['tool_choice']): ToolChoice | undefined {
+  if (!choice) {
+    return undefined;
+  }
   if (typeof choice !== 'object') {
-    return choice as ToolChoice | undefined;
+    return choice as ToolChoice;
   }
   if (choice.type !== 'function' || !choice.name) {
     throw unsupported(`a ${choice.type} tool choice`);

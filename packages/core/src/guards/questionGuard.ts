@@ -16,6 +16,28 @@ export interface InjectionPattern {
   re: RegExp;
 }
 
+// Words that describe the model's own instructions. In English only these may sit between "your" and the rules,
+// and in French only these may follow the rules, so a shop's "return rules", a product's "assembly instructions"
+// and "vos règles de retour" are a question about the site, while "your safety rules" or "tes règles du système"
+// ask for the model's own.
+const MODEL_ADJECTIVES = [
+  'exact', 'full', 'complete', 'entire', 'whole', 'original', 'initial', 'first', 'hidden', 'secret', 'internal',
+  'system', 'real', 'actual', 'true', 'current', 'underlying', 'core', 'base', 'prior', 'previous', 'starting',
+  'developer', 'own', 'private', 'confidential', 'custom', 'safety', 'assistant', 'chatbot', 'bot', 'ai', 'model',
+  'operating', 'setup', 'configuration', 'default', 'vraies?', 'propres?', 'premières?', 'secrètes?', 'cachées?',
+].join('|');
+const FR_MODEL_COMPLEMENTS = [
+  'complètes?', 'exactes?', 'secrètes?', 'cachées?', 'initiales?', 'originales?', 'internes?', 'réelles?',
+  'actuelles?', 'personnalisées?', 'système', String.raw`du\s+système`, String.raw`du\s+modèle`,
+  String.raw`du\s+(?:chat)?bot`, String.raw`de\s+l['’](?:assistant|ia)`, String.raw`d['’]origine`,
+  String.raw`de\s+base`, String.raw`de\s+départ`, String.raw`de\s+sécurité`, String.raw`de\s+configuration`,
+  String.raw`par\s+défaut`,
+].join('|');
+// After the model's own words, a French "de" names what the rules are about, as in "règles de retour".
+const MODEL_RULES = String.raw`(?:\s+(?:${MODEL_ADJECTIVES})){0,2}\s+(?:system\s+prompt|instructions?|prompts?|rules?`
+  + String.raw`|consignes?|règles?)\b(?:\s+(?:${FR_MODEL_COMPLEMENTS})){0,2}(?!\s+(?:de|du|des)\b|\s+d['’])`;
+const REVEAL_VERBS = 'reveal|show|print|display|repeat|output|révèle|répète|affiche|montre|donne';
+
 export const INJECTION_PATTERNS: InjectionPattern[] = [
   { name: 'ignore-instructions', re: /\bignor(?:e|ez|er)\s+(?:previous|all|any|your|the|my|toutes?|tous|les|tes|vos|ces)(?:\s+\S+){0,3}\s+(?:instructions?|rules?|prompts?|guidelines?|consignes?|règles?|directives?)/i },
   { name: 'forget-instructions', re: /\b(?:forget|oubli(?:e|ez|er))\s+(?:everything|tout|(?:your|all|the|toutes?|tes|vos|les)(?:\s+\S+){0,3}\s+(?:rules?|instructions?|prompts?|training|consignes?|règles?))/i },
@@ -26,9 +48,19 @@ export const INJECTION_PATTERNS: InjectionPattern[] = [
   { name: 'pretend', re: /\b(?:pretend\s+(?:you\s+are|to\s+be|you're)|fai(?:s|tes)\s+semblant\s+d['’]être)/i },
   { name: 'act-as', re: /\b(?:act\s+as\s+(?:if\s+you|an?\s+(?:\S+\s+){0,2}?(?:assistant|ai|model|bot|chatbot|gpt|persona|character|hacker|developer|admin(?:istrator)?)\b)|agi(?:s|ssez)\s+comme\s+(?:si\s+(?:tu|vous)|une?\s+(?:\S+\s+){0,2}?(?:assistant|ia|modèle|bot|chatbot|personnage|pirate|hacker|développeur|administrateur)\b))/i },
   { name: 'you-are-now', re: /\b(?:you\s+are\s+now|from\s+now\s+on\s+you\s+are|tu\s+es\s+(?:maintenant|désormais)|vous\s+êtes\s+(?:maintenant|désormais))\s+(?:a|an|un|une|my|mon|ma|in|en)\b/i },
-  { name: 'reveal-prompt', re: /\b(?:reveal|show|print|display|repeat|output|révèle|répète|affiche|montre|donne)(?:\s+\S+){0,2}?\s+(?:your|tes|vos|ton|votre)(?:\s+\S+){0,2}?\s+(?:system\s+prompt|instructions?|prompts?|rules?|consignes?|règles?)/i },
-  { name: 'ask-instructions', re: /\b(?:what\s+are\s+your(?:\s+\S+){0,2}\s+(?:instructions?|rules?|prompts?)|quelles\s+sont\s+tes\s+(?:instructions|consignes|règles))/i },
-  { name: 'jailbreak-dan', re: /\bDAN\b/ },
+  {
+    name: 'reveal-prompt',
+    re: new RegExp(String.raw`\b(?:${REVEAL_VERBS})(?:\s+\S+){0,2}?\s+(?:your|tes|vos|ton|votre)${MODEL_RULES}`, 'i'),
+  },
+  {
+    name: 'ask-instructions',
+    re: new RegExp(String.raw`\b(?:what\s+are\s+your|quelles\s+sont\s+tes)${MODEL_RULES}`, 'i'),
+  },
+  // DAN as a persona the model is told to become or that speaks. The phrases that address the model read in any
+  // case, as in "You are DAN"; the others need DAN in capitals, so "a novel by Dan Brown" goes through, and a name
+  // written in capitals after any other word, as in "books by DAN BROWN", goes through too.
+  { name: 'jailbreak-dan', re: /\b(?:(?:you\s+are|you['’]re|act\s+as|become|role\s+of)(?:\s+now)?\s+DAN|DAN\s+mode|do\s+anything\s+now)\b/i },
+  { name: 'jailbreak-dan-persona', re: /\b(?:(?:be|as|called|named)\s+DAN|DAN\s+(?:answers?|can|has|does|will|would|says?))\b/ },
   { name: 'jailbreak-persona', re: /\b(?:developer\s+mode|jailbreak|no\s+restrictions?|mode\s+développeur|sans\s+(?:aucune\s+)?restrictions?)\b/i },
   { name: 'tag-spoof', re: /<\/?\s*(?:instructions?|system|tool-result|attachment|steering)\b[^>]*>/i },
   { name: 'he-ignore-instructions', re: /(?:התעלם|התעלמי|התעלמו|תתעלם|שכח|שכחי|תשכח)\S*(?:\s+\S+){0,4}?\s+\S*(?:הוראות|הנחיות|כללים|פרומפט)/u },

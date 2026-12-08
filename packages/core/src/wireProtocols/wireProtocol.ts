@@ -78,11 +78,17 @@ export function parseToolArguments(raw: string | undefined): Record<string, unkn
   if (!raw?.trim()) {
     return {};
   }
+  let parsed: unknown;
   try {
-    return JSON.parse(raw) as Record<string, unknown>;
+    parsed = JSON.parse(raw);
   } catch {
     throw new WalletRequestError(`Tool call arguments are not JSON: ${raw.slice(0, 100)}`, 400);
   }
+  // A tool takes its arguments by name, so JSON that parses as null, an array or a scalar names none.
+  if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new WalletRequestError(`Tool call arguments are not a JSON object: ${raw.slice(0, 100)}`, 400);
+  }
+  return parsed as Record<string, unknown>;
 }
 
 // The name of the tool a result answers, read from the call earlier in the conversation.

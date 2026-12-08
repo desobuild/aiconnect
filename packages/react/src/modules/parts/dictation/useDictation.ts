@@ -12,7 +12,9 @@ import { useModuleCopy } from '../../../ModuleCopyContext.ts';
 import { startCapture } from './audioCapture.ts';
 import { recognitionClass, startBrowserSpeech } from './browserSpeech.ts';
 import { dictationLanguage } from './dictationLanguage.ts';
-import { countFrame, handOver, newRecording, releaseRecording, spokenSeconds } from './recording.ts';
+import {
+  beginRecording, countFrame, finishRecording, handOver, newRecording, releaseRecording, spokenSeconds,
+} from './recording.ts';
 import type { Recording } from './recording.ts';
 
 export type DictationStatus = 'idle' | 'listening' | 'transcribing';
@@ -71,13 +73,13 @@ interface OpenOptions {
   language: string;
   onFrame: (pcm: Int16Array, level: number) => void;
   write: (text: string) => void;
-  fail: (reason: unknown) => void;
+  fail: (reason: unknown, expected: Recording) => void;
 }
 
 function listenInBrowser(recording: Recording, { language, write, fail }: OpenOptions): void {
   recording.speech = startBrowserSpeech(language, {
     onText: write,
-    onError: (code) => (code === 'no-speech' ? undefined : fail(code)),
+    onError: (code) => (code === 'no-speech' ? undefined : fail(code, recording)),
     onEnd: recording.markEnded,
   });
 }
@@ -89,34 +91,29 @@ function onAccountEvent(recording: Recording, options: OpenOptions) {
     if (event.kind !== 'error') {
       options.write(event.text);
     } else if (event.status === 429 && recognitionClass()) {
+      if (recording.controller.signal.aborted || recording.stopping) {
+        return;
+      }
       handOver(recording);
       listenInBrowser(recording, options);
     } else {
-      options.fail(event.status === 429 ? LIMIT_REACHED : new Error(event.message));
+      options.fail(event.status === 429 ? LIMIT_REACHED : new Error(event.message), recording);
     }
   };
 }
 
 // Opens the microphone, then the account's transcription or the browser's recognition.
-async function openRecording(recording: Recording, options: OpenOptions) {
-  recording.capture = await startCapture({ onFrame: options.onFrame });
+function openRecording(recording: Recording, options: OpenOptions): Promise<boolean> {
   const { dictation, language } = options;
-  if (dictation) {
-    recording.session = dictation.start({ language }, onAccountEvent(recording, options), recording.controller.signal);
-    recording.markEnded();
-    return;
-  }
-  listenInBrowser(recording, options);
-}
-
-// The whole transcript once the recording stopped: the account's, or the browser's last words.
-async function transcriptOf(recording: Recording, written: RefObject<string>): Promise<string> {
-  recording.speech?.stop();
-  if (recording.session) {
-    return recording.session.finish();
-  }
-  await recording.ended;
-  return written.current;
+  return beginRecording(recording, () => startCapture({ onFrame: options.onFrame }), () => {
+    if (dictation) {
+      const onEvent = onAccountEvent(recording, options);
+      recording.session = dictation.start({ language }, onEvent, recording.controller.signal);
+      recording.markEnded();
+      return;
+    }
+    listenInBrowser(recording, options);
+  });
 }
 
 // The recording that runs and how it ends: released, or failed with the words that say why. Leaving the page
@@ -129,10 +126,14 @@ function useRecordingEnd(recordingRef: RefObject<Recording | null>, reset: () =>
     recordingRef.current = null;
     reset();
   }, [recordingRef, reset]);
-  const fail = useCallback((reason: unknown) => {
+  const fail = useCallback((reason: unknown, expected: Recording) => {
+    // A late failure of a recording that was cancelled or replaced leaves the current one alone.
+    if (recordingRef.current !== expected) {
+      return;
+    }
     end();
     setError(failureText(reason, moduleMessages));
-  }, [end, moduleMessages]);
+  }, [end, moduleMessages, recordingRef]);
   useEffect(() => () => releaseRecording(recordingRef.current), [recordingRef]);
   return { error, setError, end, fail };
 }
@@ -165,7 +166,7 @@ export function useDictation(dictation: Dictation | null, onFinal: (text: string
     const current = newRecording();
     recording.current = current;
     const options = { dictation, language: dictationLanguage(locale, navigator.languages), onFrame, write, fail };
-    await openRecording(current, options).catch(fail);
+    await openRecording(current, options).catch((reason: unknown) => fail(reason, current));
     if (current.controller.signal.aborted) {
       releaseRecording(current);
     }
@@ -180,8 +181,8 @@ export function useDictation(dictation: Dictation | null, onFinal: (text: string
     current.stopping = true;
     current.capture?.stop();
     status('transcribing');
-    const text = await transcriptOf(current, written).catch((reason: unknown) => {
-      fail(reason);
+    const text = await finishRecording(current, () => written.current).catch((reason: unknown) => {
+      fail(reason, current);
       return null;
     });
     // A recording the visitor cancelled while it was transcribed writes nothing.

@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
 import { AiConnect } from './client.ts';
 import type { ConnectionState } from './connectionState.ts';
+import type { WalletLink } from './types.ts';
+import type { WalletProvider } from './walletProvider.ts';
 import { markWindow, SIGN_IN_WAIT_MS } from './webAccounts/signInWindow.ts';
 import { WEB_ACCOUNT_KEY } from './webAccounts/webAccountStore.ts';
 
@@ -70,4 +72,72 @@ test('an expired window mark does not trap AiConnect on an unrelated ?code= URL'
   const client = new AiConnect({ siteKey: 'tpk_site' });
   assert.deepEqual(await settled(client), { status: 'noWallet' });
   assert.equal(stored.has('aiconnect:sign-in-window'), false);
+});
+
+// A wallet whose status check and approval each wait until the test answers them, as when the visitor clicks
+// Connect while the page still checks the wallet's status.
+function slowWallet() {
+  const answers: Partial<Record<'status' | 'connect', (link: WalletLink) => void>> = {};
+  const wallet: WalletProvider = {
+    isAIWallet: true,
+    host: 'extension',
+    onLink: () => () => undefined,
+    request: (method) => {
+      if (method === 'status' || method === 'connect') {
+        return new Promise<WalletLink>((resolve) => {
+          answers[method] = resolve;
+        });
+      }
+      return Promise.resolve({ connected: false });
+    },
+  };
+  Object.defineProperty(globalThis, 'aiwallet', { value: wallet, configurable: true, writable: true });
+  return answers;
+}
+
+const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+const APPROVED: WalletLink = { connected: true, providerName: 'Claude', model: 'Auto' };
+
+// The client asked to connect while its status check is still pending.
+async function connectingDuringCheck() {
+  pageWithoutWallet(new Map());
+  const answers = slowWallet();
+  const client = new AiConnect();
+  await tick();
+  const connecting = client.connect();
+  await tick();
+  assert.equal(client.state.status, 'connecting');
+  return { client, answers, connecting };
+}
+
+afterEach(() => {
+  delete (globalThis as Record<string, unknown>).aiwallet;
+});
+
+test('a status check that ends during the approval leaves the connect to finish', async () => {
+  const { client, answers, connecting } = await connectingDuringCheck();
+  answers.status?.({ connected: false });
+  await tick();
+  assert.equal(client.state.status, 'connecting');
+  answers.connect?.(APPROVED);
+  await connecting;
+  assert.equal(client.state.status, 'connected');
+});
+
+test('a status check that ends after the approval keeps the site connected', async () => {
+  const { client, answers, connecting } = await connectingDuringCheck();
+  answers.connect?.(APPROVED);
+  await connecting;
+  answers.status?.({ connected: false });
+  await tick();
+  assert.equal(client.state.status, 'connected');
+});
+
+test('a disconnect during the approval, then the approval, ends connected as the wallet says', async () => {
+  const { client, answers, connecting } = await connectingDuringCheck();
+  await client.disconnect();
+  assert.equal(client.state.status, 'disconnected');
+  answers.connect?.(APPROVED);
+  await connecting;
+  assert.equal(client.state.status, 'connected');
 });

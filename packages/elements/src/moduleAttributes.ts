@@ -41,9 +41,6 @@ const isStringMap = (value: unknown): value is Record<string, string> => (
   && Object.values(value).every((item) => typeof item === 'string')
 );
 
-const GUARD_LISTS = ['allowedLinkHosts', 'allowedEmails', 'denyPatterns', 'withholdPatterns', 'visibleTools'];
-const GUARD_TEXTS = ['scope', 'safeAnswer'];
-
 const isPattern = (value: string): boolean => {
   try {
     return Boolean(new RegExp(value));
@@ -52,21 +49,31 @@ const isPattern = (value: string): boolean => {
   }
 };
 
-// The guards in JSON: the fields of `GuardPolicy`, with each pattern a regular expression's source.
-const isGuardPolicy = (value: unknown): value is GuardPolicy => {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
-    return false;
-  }
-  return Object.entries(value).every(([name, field]) => {
-    if (GUARD_LISTS.includes(name)) {
-      return isStringList(field) && (!name.endsWith('Patterns') || field.every(isPattern));
-    }
-    if (GUARD_TEXTS.includes(name)) {
-      return typeof field === 'string';
-    }
-    return name === 'maxInputLength' && Number.isInteger(field) && (field as number) > 0;
-  });
+const isText = (field: unknown): boolean => typeof field === 'string';
+const isPositiveInteger = (field: unknown): boolean => Number.isInteger(field) && (field as number) > 0;
+const isPatternList = (field: unknown): boolean => isStringList(field) && field.every(isPattern);
+
+// The check of each field of `GuardPolicy`, with each pattern a regular expression's source. The type names
+// every field, so a field added to the policy fails to compile here until the attribute knows how to read it.
+const GUARD_FIELDS: { [Field in keyof GuardPolicy]-?: (field: unknown) => boolean } = {
+  maxInputLength: isPositiveInteger,
+  maxAttachmentText: isPositiveInteger,
+  scope: isText,
+  allowedLinkHosts: isStringList,
+  allowedEmails: isStringList,
+  denyPatterns: isPatternList,
+  withholdPatterns: isPatternList,
+  visibleTools: isStringList,
+  safeAnswer: isText,
 };
+
+const isGuardField = (name: string): name is keyof GuardPolicy => Object.hasOwn(GUARD_FIELDS, name);
+
+// The guards in JSON: an object of the fields of `GuardPolicy`, each of the right shape.
+const isGuardPolicy = (value: unknown): value is GuardPolicy => (
+  typeof value === 'object' && value !== null && !Array.isArray(value)
+  && Object.entries(value).every(([name, field]) => isGuardField(name) && GUARD_FIELDS[name](field))
+);
 
 const ATTACHMENT_SWITCHES = ['images', 'files', 'voice'];
 const ATTACHMENT_CAPS = ['maxBytes', 'maxFiles'];

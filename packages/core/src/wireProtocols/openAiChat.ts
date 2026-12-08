@@ -48,7 +48,7 @@ interface WireFormat {
 interface ChatBody {
   messages?: WireMessage[];
   tools?: WireTool[];
-  tool_choice?: string | { function: { name: string } };
+  tool_choice?: string | { type?: string; function?: { name?: string } } | null;
   response_format?: WireFormat;
   max_tokens?: number;
   max_completion_tokens?: number;
@@ -131,7 +131,16 @@ function readTools(tools?: WireTool[]): ToolDefinition[] | undefined {
 }
 
 function readToolChoice(choice: ChatBody['tool_choice']): ToolChoice | undefined {
-  return typeof choice === 'object' ? { name: choice.function.name } : choice as ToolChoice | undefined;
+  if (!choice) {
+    return undefined;
+  }
+  if (typeof choice !== 'object') {
+    return choice as ToolChoice;
+  }
+  if ((choice.type && choice.type !== 'function') || !choice.function?.name) {
+    throw unsupported(`a ${choice.type ?? 'nameless'} tool choice`);
+  }
+  return { name: choice.function.name };
 }
 
 function readFormat(format?: WireFormat): ResponseFormat | undefined {

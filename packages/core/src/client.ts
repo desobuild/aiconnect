@@ -294,8 +294,13 @@ export class AiConnect {
       this.walletGone();
       return;
     }
+    // A connect, a disconnect or a link notice during the check sets a newer state, which the check's answer
+    // must not overwrite.
+    const checked = this.current;
     const link = await wallet.request('status').catch((): WalletLink => ({ connected: false }));
-    this.apply(wallet, link as WalletLink);
+    if (this.current === checked) {
+      this.apply(wallet, link as WalletLink);
+    }
   }
 
   private walletGone(): void {

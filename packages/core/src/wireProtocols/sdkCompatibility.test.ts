@@ -232,6 +232,39 @@ test('the Anthropic SDK reads a tool result turn and a whole answer', async () =
   assert.equal(wallet.requests[0].options?.maxTokens, 100);
 });
 
+// A reply whose provider counted no tokens, which the chat format allows.
+function uncounted(reply: Reply): Reply {
+  const response = { ...reply.response! };
+  delete response.usage;
+  return { ...reply, response };
+}
+
+test('the Anthropic SDK reads an answer its provider counted no tokens for, streamed and whole', async () => {
+  const wallet = scriptedWallet(uncounted(textReply('Hello there')), uncounted(textReply('Hello again')));
+  const client = new Anthropic({ apiKey: 'aiwallet', fetch: wallet.fetch, maxRetries: 0 });
+  const ask = { model: 'x', max_tokens: 100, messages: [{ role: 'user' as const, content: 'Hi' }] };
+  const streamed = await client.messages.stream(ask).finalMessage();
+  assert.deepEqual(streamed.content, [{ type: 'text', text: 'Hello there' }]);
+  assert.equal(streamed.usage.output_tokens, 0);
+  const whole = await client.messages.create(ask);
+  assert.deepEqual(whole.content, [{ type: 'text', text: 'Hello again' }]);
+  assert.deepEqual(whole.usage, { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0 });
+});
+
+test('the Vercel AI SDK reads an Anthropic answer its provider counted no tokens for', async () => {
+  const wallet = scriptedWallet(uncounted(textReply('Hello there')), uncounted(textReply('Hello again')));
+  const anthropic = createAnthropic({ apiKey: 'aiwallet', fetch: wallet.fetch });
+  const whole = await generateText({ model: anthropic('claude-anything'), prompt: 'Hi', maxRetries: 0 });
+  assert.equal(whole.text, 'Hello there');
+  const errors: unknown[] = [];
+  const streamed = streamText({
+    model: anthropic('claude-anything'), prompt: 'Hi', maxRetries: 0, onError: ({ error }) => errors.push(error),
+  });
+  assert.equal(await streamed.text, 'Hello again');
+  assert.equal(await streamed.finishReason, 'stop');
+  assert.deepEqual(errors, []);
+});
+
 test('Google Gen AI streams content and runs a function call round trip', async () => {
   const wallet = scriptedWallet(textReply('Bonjour'), toolReply(weatherCall));
   const client = new GoogleGenAI({ apiKey: 'aiwallet', httpOptions: { fetch: wallet.fetch } });
@@ -367,4 +400,42 @@ test('a file given by id or of another type is refused', async () => {
       content: [{ type: 'file', file: { filename: 'a.zip', file_data: 'data:application/zip;base64,UEs' } }],
     }],
   }), OpenAI.BadRequestError);
+});
+
+test('null tool_choice is ignored and unsupported object tool_choice returns 400', async () => {
+  const wallet = scriptedWallet(textReply('Chat ok'), textReply('Responses ok'), textReply('Named ok'));
+  const chatRes = await wallet.fetch('https://api.openai.com/v1/chat/completions', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ model: 'x', messages: [{ role: 'user', content: 'Hi' }], tool_choice: null }),
+  });
+  assert.equal(chatRes.status, 200);
+  assert.equal(wallet.requests[0].options?.toolChoice, undefined);
+
+  const responsesRes = await wallet.fetch('https://api.openai.com/v1/responses', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ model: 'x', input: 'Hi', tool_choice: null }),
+  });
+  assert.equal(responsesRes.status, 200);
+  assert.equal(wallet.requests[1].options?.toolChoice, undefined);
+
+  const client = new OpenAI({ apiKey: 'aiwallet', fetch: wallet.fetch, maxRetries: 0 });
+  await client.chat.completions.create({
+    model: 'x',
+    messages: [{ role: 'user', content: 'Hi' }],
+    tool_choice: { type: 'function', function: { name: 'weather' } },
+  });
+  assert.deepEqual(wallet.requests[2].options?.toolChoice, { name: 'weather' });
+
+  const badChoice = await wallet.fetch('https://api.openai.com/v1/chat/completions', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      model: 'x',
+      messages: [{ role: 'user', content: 'Hi' }],
+      tool_choice: { type: 'allowed_tools' },
+    }),
+  });
+  assert.equal(badChoice.status, 400);
 });

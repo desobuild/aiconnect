@@ -59,6 +59,36 @@ export function handOver(recording: Recording): void {
   Object.assign(recording, endOf());
 }
 
+// Opens microphone capture and skips starting transcription when the recording was already cancelled or stopped.
+export async function beginRecording(
+  recording: Recording,
+  openCapture: () => Promise<AudioCapture>,
+  onOpen: () => void,
+): Promise<boolean> {
+  const capture = await openCapture();
+  if (recording.controller.signal.aborted || recording.stopping) {
+    capture.stop();
+    return false;
+  }
+  recording.capture = capture;
+  onOpen();
+  return true;
+}
+
+// The whole transcript once the recording stopped: the account's, the browser's last words, or empty
+// if stopped before any speech listener opened.
+export async function finishRecording(recording: Recording, readWritten: () => string): Promise<string> {
+  recording.speech?.stop();
+  if (recording.session) {
+    return recording.session.finish();
+  }
+  if (!recording.speech) {
+    return '';
+  }
+  await recording.ended;
+  return readWritten();
+}
+
 export function releaseRecording(recording: Recording | null): void {
   if (!recording) {
     return;

@@ -77,6 +77,9 @@ function streamResponse(protocol: WireProtocol, answer: WalletAnswer, context: A
 }
 
 async function answer(protocol: WireProtocol, wire: WireRequest, session: ProviderSession, signal: AbortSignal) {
+  // A signal aborted before this listener is added never tells it, so a request stopped just as the site
+  // connected asks the wallet nothing.
+  signal.throwIfAborted();
   // Stopped by the SDK's signal, or by the SDK cancelling the stream it reads.
   const controller = new AbortController();
   signal.addEventListener('abort', () => controller.abort(signal.reason), { once: true });
@@ -91,6 +94,20 @@ async function answer(protocol: WireProtocol, wire: WireRequest, session: Provid
   return streamResponse(protocol, walletAnswer, context, stop);
 }
 
+// The site connects once the visitor approves it in the wallet, which may never happen. A request the SDK stops
+// meanwhile rejects at once with the signal's reason, so the SDK's call does not wait for the approval.
+function connectedUnlessAborted(connecting: Promise<ProviderSession>, signal: AbortSignal): Promise<ProviderSession> {
+  if (signal.aborted) {
+    return Promise.reject(signal.reason);
+  }
+  let stop: () => void = () => undefined;
+  const stopped = new Promise<never>((_, reject) => {
+    stop = () => reject(signal.reason);
+  });
+  signal.addEventListener('abort', stop, { once: true });
+  return Promise.race([connecting, stopped]).finally(() => signal.removeEventListener('abort', stop));
+}
+
 export function createWalletFetch(connectedSession: () => Promise<ProviderSession>): WalletFetch {
   return async (input, init) => {
     const request = asRequest(input, init);
@@ -102,7 +119,8 @@ export function createWalletFetch(connectedSession: () => Promise<ProviderSessio
     }
     try {
       const wire = protocol.read(await jsonBody(request), url);
-      return await answer(protocol, wire, await connectedSession(), request.signal);
+      const session = await connectedUnlessAborted(connectedSession(), request.signal);
+      return await answer(protocol, wire, session, request.signal);
     } catch (error) {
       if (request.signal.aborted) {
         throw request.signal.reason;
