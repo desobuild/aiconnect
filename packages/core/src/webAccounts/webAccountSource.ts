@@ -198,14 +198,10 @@ export class WebAccountSource {
         this.onChange();
       }
     };
+    // The page that waits for the answer is leaving, so its sign in ends with it and clears its mark.
     const onPageHide = () => {
       if (this.pending?.state === pending.state) {
-        this.pending.stop();
-        this.pending = null;
-        if (this.signingIn === pending.account) {
-          this.signingIn = null;
-          this.onChange();
-        }
+        this.cancel();
       }
     };
     window.addEventListener('focus', onFocus);

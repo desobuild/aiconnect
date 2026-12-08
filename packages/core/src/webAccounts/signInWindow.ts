@@ -100,13 +100,15 @@ export interface WindowMark {
 }
 
 export interface AnswerOptions {
-  // Only OpenRouter may return without `state` (observed on 16 November 2026).
+  // Whether the sign in takes an answer that carries no `state`, which only OpenRouter sends.
   allowStateless?: boolean;
 }
 
 // The answer of the sign in that expects `state`, when the page's address carries it. TensorPass returns
-// the state with the code or the error. OpenRouter may come back with its code or its error alone; such an
-// answer is taken only while an unexpired OpenRouter sign in is waiting, since only its verifier trades a code.
+// the state with the code or the error. OpenRouter's docs leave the state out of a refusal only, yet its
+// code came back alone on 16 November 2026, as the demo's end to end test plays it. Such an answer is taken
+// only while an OpenRouter sign in marked less than SIGN_IN_WAIT_MS ago waits, since only its verifier
+// trades a code.
 export function answerIn(address: string, state: string, options: AnswerOptions = {}): SignInResult | null {
   const params = new URL(address).searchParams;
   const code = params.get('code');
@@ -211,19 +213,26 @@ export function listenForResult(state: string, onResult: (result: SignInResult) 
   };
 }
 
-export function keepForRedirect(pending: PendingSignIn): void {
-  attempt(() => sessionStorage.setItem(REDIRECT_KEY, JSON.stringify(pending)));
+export function keepForRedirect(pending: PendingSignIn, now: number = Date.now()): void {
+  const kept = { ...pending, expiresAt: now + SIGN_IN_WAIT_MS };
+  attempt(() => sessionStorage.setItem(REDIRECT_KEY, JSON.stringify(kept)));
 }
 
-// The sign in this tab left for the provider's page, if any.
-export function redirectedSignIn(): PendingSignIn | null {
+// The sign in this tab left for the provider's page less than SIGN_IN_WAIT_MS ago, if any. A visitor who
+// came back without signing in leaves it behind, and once expired it no longer takes a `code` of the address.
+export function redirectedSignIn(now: number = Date.now()): PendingSignIn | null {
   const raw = attempt(() => sessionStorage.getItem(REDIRECT_KEY));
   if (!raw) {
     return null;
   }
-  const pending = attempt(() => JSON.parse(raw) as PendingSignIn);
-  const complete = pending && typeof pending.state === 'string' && typeof pending.verifier === 'string';
-  return complete ? { ...pending, returnTo: pending.returnTo ?? pending.redirectUri } : null;
+  const kept = attempt(() => JSON.parse(raw) as Partial<PendingSignIn> & { expiresAt?: unknown });
+  const fresh = typeof kept?.expiresAt === 'number' && kept.expiresAt > now;
+  if (!fresh || typeof kept.state !== 'string' || typeof kept.verifier !== 'string') {
+    forgetRedirected();
+    return null;
+  }
+  const { account, state, verifier, redirectUri, returnTo } = kept as PendingSignIn;
+  return { account, state, verifier, redirectUri, returnTo: returnTo ?? redirectUri };
 }
 
 export function forgetRedirected(): void {

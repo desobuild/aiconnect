@@ -3,7 +3,7 @@ import { afterEach, test } from 'node:test';
 import type { ConnectionState } from '../connectionState.ts';
 import type { HttpFetch } from './openAiCompatibleSession.ts';
 import { finishSignIn } from './finishSignIn.ts';
-import { SIGN_IN_WAIT_MS, isSignInReturn, markWindow, windowMark } from './signInWindow.ts';
+import { SIGN_IN_WAIT_MS, isSignInReturn, keepForRedirect, markWindow, windowMark } from './signInWindow.ts';
 import { WebAccountSource } from './webAccountSource.ts';
 import { WebAccountStore } from './webAccountStore.ts';
 import type { KeyValueStorage } from './webAccountStore.ts';
@@ -297,7 +297,7 @@ test('a state-less callback does not intercept a TensorPass sign in, and returns
 });
 
 test('leaving the opener page or letting the window mark expire clears it so stray codes do not stick', async () => {
-  installBrowser({ href: `${ORIGIN}/` });
+  const browser = installBrowser({ href: `${ORIGIN}/` });
   const opener = source();
   await opener.web.signIn('openrouter');
   assert.ok(localStorage.getItem('aiconnect:sign-in-window'));
@@ -305,6 +305,7 @@ test('leaving the opener page or letting the window mark expire clears it so str
   window.dispatchEvent(new Event('pagehide'));
   assert.equal(localStorage.getItem('aiconnect:sign-in-window'), null);
   assert.equal(opener.web.state().status, 'noWallet');
+  assert.equal(browser.popups[0].closed, true);
 
   location.href = `${ORIGIN}/?code=PROMO20`;
   assert.equal(source(new WebAccountStore(mapStorage())).web.takeCallback(), null);
@@ -317,4 +318,17 @@ test('leaving the opener page or letting the window mark expire clears it so str
   localStorage.setItem('aiconnect:sign-in-window', 'legacy-plain-state');
   assert.equal(windowMark(), null);
   assert.equal(localStorage.getItem('aiconnect:sign-in-window'), null);
+});
+
+test('a sign in the tab left for OpenRouter more than its wait ago takes no code of a later address', () => {
+  installBrowser({ href: `${ORIGIN}/?code=PROMO20` });
+  const pending = { account: 'openrouter' as const, state: 's', verifier: 'v', redirectUri: `${ORIGIN}/`,
+    returnTo: `${ORIGIN}/` };
+  keepForRedirect(pending, Date.now() - SIGN_IN_WAIT_MS - 1);
+  assert.equal(isSignInReturn(location.href), false);
+  assert.equal(source().web.takeCallback(), null);
+  assert.equal(sessionStorage.getItem('aiconnect:sign-in'), null);
+
+  keepForRedirect(pending);
+  assert.equal(isSignInReturn(location.href), true);
 });
