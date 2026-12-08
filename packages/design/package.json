@@ -12,7 +12,7 @@
     "email": "hello@tensorpass.app"
   },
   "scripts": {
-    "build": "rm -rf dist tsconfig.tsbuildinfo && tsc -b",
+    "build": "node ../../scripts/rm.mjs dist tsconfig.tsbuildinfo && tsc -b",
     "brand": "node scripts/exportBrand.ts"
   },
   "exports": {

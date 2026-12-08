@@ -178,12 +178,14 @@ function concluding(message: AssistantMessage): AssistantMessage {
 export async function runConversation(options: ConversationOptions): Promise<ChatMessage[]> {
   const run = startRun(options);
   const { tools } = options;
-  const definitions = tools ? await tools.listTools() : undefined;
   const maxSteps = options.maxSteps ?? DEFAULT_MAX_STEPS;
+  // The catalog is read once, at the first step that offers tools. A run of one step never reads it, so
+  // a catalog that cannot be read does not stop an answer that could not have used it.
+  let catalog: Promise<ToolDefinition[]> | undefined;
 
   for (let step = 0; step < maxSteps; step += 1) {
     // The last step offers no tools, so the model has to conclude.
-    const offered = step < maxSteps - 1 ? definitions : undefined;
+    const offered = tools && step < maxSteps - 1 ? await (catalog ??= tools.listTools()) : undefined;
     const message = await askModel(run, offered);
     if (!tools || !offered || !message.toolCalls?.length) {
       run.added.push(concluding(message));

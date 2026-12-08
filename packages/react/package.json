@@ -36,7 +36,7 @@
     "README.md"
   ],
   "scripts": {
-    "build": "rm -rf dist tsconfig.tsbuildinfo && tsc -b && esbuild src/styles.css src/parts.css --bundle --outdir=dist --log-level=warning && cp src/modules/styles/launchers.css dist/launchers.css"
+    "build": "node ../../scripts/rm.mjs dist tsconfig.tsbuildinfo && tsc -b && esbuild src/styles.css src/parts.css launchers=src/modules/styles/launchers.css --bundle --outdir=dist --log-level=warning"
   },
   "dependencies": {
     "@tensorpass/aiconnect": "0.1.17",

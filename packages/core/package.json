@@ -41,7 +41,7 @@
     "README.md"
   ],
   "scripts": {
-    "build": "rm -rf dist tsconfig.tsbuildinfo tsconfig.cli.tsbuildinfo && tsc -b tsconfig.json tsconfig.cli.json"
+    "build": "node ../../scripts/rm.mjs dist tsconfig.tsbuildinfo tsconfig.cli.tsbuildinfo && tsc -b tsconfig.json tsconfig.cli.json"
   },
   "dependencies": {
     "@modelcontextprotocol/client": "^2.4.0",
