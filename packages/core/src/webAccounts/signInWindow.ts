@@ -133,38 +133,37 @@ function isResult(data: unknown): data is SignInResult & { type: string } {
   return message?.type === MESSAGE_TYPE && typeof message.state === 'string';
 }
 
-function isWindowMark(value: unknown): value is WindowMark {
-  const mark = value as Partial<WindowMark> | null;
-  return Boolean(
-    mark && typeof mark.state === 'string'
-    && (mark.account === 'tensorpass' || mark.account === 'openrouter')
-    && typeof mark.expiresAt === 'number' && Number.isFinite(mark.expiresAt),
-  );
+// A sign in's entry in a storage, kept with the time it expires. The storage is reached inside `attempt`,
+// since reading `localStorage` itself throws where the browser blocks it.
+function keepEntry(storage: () => Storage, key: string, entry: object, now: number): void {
+  attempt(() => storage().setItem(key, JSON.stringify({ ...entry, expiresAt: now + SIGN_IN_WAIT_MS })));
+}
+
+// The entry under `key` while it is fresh. An expired or unreadable entry, or one an earlier release kept
+// without its expiry, is removed, so an abandoned sign in takes no answer of a later address.
+function freshEntry<T extends { state: string }>(storage: () => Storage, key: string, now: number): T | null {
+  const raw = attempt(() => storage().getItem(key));
+  const entry = raw ? attempt(() => JSON.parse(raw) as (Partial<T> & { expiresAt?: unknown }) | null) : null;
+  if (typeof entry?.state === 'string' && typeof entry.expiresAt === 'number' && entry.expiresAt > now) {
+    return entry as T;
+  }
+  if (raw) {
+    attempt(() => storage().removeItem(key));
+  }
+  return null;
 }
 
 export function markWindow(mark: { state: string; account: WebAccountId } | null, now: number = Date.now()): void {
-  attempt(() => {
-    if (!mark) {
-      localStorage.removeItem(WINDOW_MARK);
-      return;
-    }
-    const entry: WindowMark = { state: mark.state, account: mark.account, expiresAt: now + SIGN_IN_WAIT_MS };
-    localStorage.setItem(WINDOW_MARK, JSON.stringify(entry));
-  });
+  if (mark) {
+    keepEntry(() => localStorage, WINDOW_MARK, { state: mark.state, account: mark.account }, now);
+  } else {
+    attempt(() => localStorage.removeItem(WINDOW_MARK));
+  }
 }
 
-// The pending popup sign in this origin marked, if valid and unexpired.
+// The popup sign in this origin marked less than SIGN_IN_WAIT_MS ago, if any.
 export function windowMark(now: number = Date.now()): WindowMark | null {
-  const raw = attempt(() => localStorage.getItem(WINDOW_MARK));
-  if (!raw) {
-    return null;
-  }
-  const parsed = attempt(() => JSON.parse(raw) as unknown);
-  if (!isWindowMark(parsed) || parsed.expiresAt <= now) {
-    attempt(() => localStorage.removeItem(WINDOW_MARK));
-    return null;
-  }
-  return parsed;
+  return freshEntry<WindowMark>(() => localStorage, WINDOW_MARK, now);
 }
 
 // In the popup: clears the window mark, hands the answer to the page that opened it, by each way, then closes.
@@ -214,25 +213,14 @@ export function listenForResult(state: string, onResult: (result: SignInResult) 
 }
 
 export function keepForRedirect(pending: PendingSignIn, now: number = Date.now()): void {
-  const kept = { ...pending, expiresAt: now + SIGN_IN_WAIT_MS };
-  attempt(() => sessionStorage.setItem(REDIRECT_KEY, JSON.stringify(kept)));
+  keepEntry(() => sessionStorage, REDIRECT_KEY, pending, now);
 }
 
 // The sign in this tab left for the provider's page less than SIGN_IN_WAIT_MS ago, if any. A visitor who
-// came back without signing in leaves it behind, and once expired it no longer takes a `code` of the address.
+// came back without signing in leaves it behind until it expires.
 export function redirectedSignIn(now: number = Date.now()): PendingSignIn | null {
-  const raw = attempt(() => sessionStorage.getItem(REDIRECT_KEY));
-  if (!raw) {
-    return null;
-  }
-  const kept = attempt(() => JSON.parse(raw) as Partial<PendingSignIn> & { expiresAt?: unknown });
-  const fresh = typeof kept?.expiresAt === 'number' && kept.expiresAt > now;
-  if (!fresh || typeof kept.state !== 'string' || typeof kept.verifier !== 'string') {
-    forgetRedirected();
-    return null;
-  }
-  const { account, state, verifier, redirectUri, returnTo } = kept as PendingSignIn;
-  return { account, state, verifier, redirectUri, returnTo: returnTo ?? redirectUri };
+  const pending = freshEntry<PendingSignIn>(() => sessionStorage, REDIRECT_KEY, now);
+  return typeof pending?.verifier === 'string' ? pending : null;
 }
 
 export function forgetRedirected(): void {
